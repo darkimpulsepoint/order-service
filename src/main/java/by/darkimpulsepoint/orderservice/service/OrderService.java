@@ -55,9 +55,7 @@ public class OrderService {
             throw new InvalidRequestException("User with email " + user.email() + " is deactivated");
         }
 
-        Order order = new Order();
-        order.setUserId(user.id());
-        order.setStatus(OrderStatus.NEW);
+        Order order = orderMapper.toEntity(request, user.id());
         order.setItemQuantities(resolveItems(request.items()));
         Order saved = orderRepository.save(order);
         return new OrderResponse(orderMapper.toDto(saved), user);
