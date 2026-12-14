@@ -20,6 +20,11 @@ spring:
         default_batch_fetch_size: 50
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.yaml
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: order-service
+      auto-offset-reset: earliest
   data:
     web:
       pageable:
@@ -29,8 +34,12 @@ server:
 
 security:
   jwt:
-    secret: ${JWT_SECRET}
+    jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
     issuer: ${JWT_ISSUER:auth-service}
+
+kafka:
+  topics:
+    create-payment: ${CREATE_PAYMENT_TOPIC:create-payment}
 
 user-service:
   url: ${USER_SERVICE_URL:http://localhost:8080}
