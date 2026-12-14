@@ -1,0 +1,20 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-add-payment-failed-order-status
+      author: order-service
+      changes:
+        - sql:
+            sql: ALTER TABLE orders DROP CONSTRAINT chk_orders_status
+        - sql:
+            sql: >
+              ALTER TABLE orders ADD CONSTRAINT chk_orders_status
+              CHECK (status IN ('NEW', 'PAYMENT_FAILED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'))
+      rollback:
+        - sql:
+            sql: UPDATE orders SET status = 'NEW' WHERE status = 'PAYMENT_FAILED'
+        - sql:
+            sql: ALTER TABLE orders DROP CONSTRAINT chk_orders_status
+        - sql:
+            sql: >
+              ALTER TABLE orders ADD CONSTRAINT chk_orders_status
+              CHECK (status IN ('NEW', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'))
