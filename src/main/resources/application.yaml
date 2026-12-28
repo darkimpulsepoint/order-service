@@ -61,3 +61,16 @@ resilience4j:
         ignore-exceptions:
           - by.darkimpulsepoint.orderservice.exception.UserNotFoundException
           - org.springframework.security.access.AccessDeniedException
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
