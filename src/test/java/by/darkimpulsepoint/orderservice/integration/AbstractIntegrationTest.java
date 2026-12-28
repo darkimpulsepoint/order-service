@@ -5,7 +5,12 @@ import by.darkimpulsepoint.orderservice.repository.ItemRepository;
 import by.darkimpulsepoint.orderservice.repository.OrderRepository;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
-import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,7 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -23,12 +28,11 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -42,22 +46,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class AbstractIntegrationTest {
 
-    protected static final String JWT_SECRET = "test-secret-key-for-integration-tests-hs256";
     protected static final String JWT_ISSUER = "auth-service";
     protected static final String USERS = "/api/v1/users";
 
     private static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer(DockerImageName.parse("postgres:18"));
 
+    protected static final KafkaContainer KAFKA =
+            new KafkaContainer(DockerImageName.parse("apache/kafka:4.2.1"));
+
     /** Plays user-service. */
     protected static final WireMockServer USER_SERVICE = new WireMockServer(wireMockConfig().dynamicPort());
 
-    private static final JwtEncoder JWT_ENCODER = new NimbusJwtEncoder(new ImmutableSecret<>(
-            new SecretKeySpec(JWT_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256")));
+    private static final WireMockServer JWKS = new WireMockServer(wireMockConfig().dynamicPort());
+
+    private static final RSAKey SIGNING_KEY = generateKey();
+    private static final JwtEncoder JWT_ENCODER = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(SIGNING_KEY)));
 
     static {
         POSTGRES.start();
+        KAFKA.start();
         USER_SERVICE.start();
+        JWKS.start();
+        JWKS.stubFor(get(urlPathEqualTo("/.well-known/jwks.json")).willReturn(aResponse()
+                .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .withBody(new JWKSet(SIGNING_KEY.toPublicJWK()).toString())));
     }
 
     @DynamicPropertySource
@@ -65,8 +78,9 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("security.jwt.secret", () -> JWT_SECRET);
+        registry.add("security.jwt.jwk-set-uri", () -> JWKS.baseUrl() + "/.well-known/jwks.json");
         registry.add("security.jwt.issuer", () -> JWT_ISSUER);
+        registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("user-service.url", USER_SERVICE::baseUrl);
         registry.add("user-service.read-timeout", () -> "1s");
     }
@@ -123,7 +137,7 @@ public abstract class AbstractIntegrationTest {
         if (userId != null) {
             claims.claim("userId", userId);
         }
-        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+        JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).build();
         return JWT_ENCODER.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue();
     }
 
@@ -162,5 +176,13 @@ public abstract class AbstractIntegrationTest {
                 .baseUrl("http://localhost:" + port)
                 .defaultStatusHandler(status -> true, (request, response) -> {
                 });
+    }
+
+    private static RSAKey generateKey() {
+        try {
+            return new RSAKeyGenerator(2048).keyID("test-key").algorithm(JWSAlgorithm.RS256).generate();
+        } catch (JOSEException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 }

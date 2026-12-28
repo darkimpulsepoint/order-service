@@ -10,6 +10,8 @@ import by.darkimpulsepoint.orderservice.dto.UserInfo;
 import by.darkimpulsepoint.orderservice.entity.Item;
 import by.darkimpulsepoint.orderservice.entity.Order;
 import by.darkimpulsepoint.orderservice.entity.OrderStatus;
+import by.darkimpulsepoint.orderservice.event.PaymentEvent;
+import by.darkimpulsepoint.orderservice.event.PaymentEvent.PaymentStatus;
 import by.darkimpulsepoint.orderservice.exception.InvalidRequestException;
 import by.darkimpulsepoint.orderservice.exception.OrderNotEditableException;
 import by.darkimpulsepoint.orderservice.exception.ResourceNotFoundException;
@@ -22,6 +24,8 @@ import by.darkimpulsepoint.orderservice.security.AccessChecker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -40,6 +44,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyIterable;
@@ -355,6 +360,60 @@ class OrderServiceTest {
         assertThat(captor.getValue().getItems()).singleElement()
                 .satisfies(line -> assertThat(line.getOrder()).isSameAs(captor.getValue()));
         assertThat(captor.getValue().isDeleted()).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"NEW", "PAYMENT_FAILED"})
+    void applyPayment_whenSuccessful_movesOrderToProcessing(OrderStatus status) {
+        Order order = order(status);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        orderService.applyPayment(payment(PaymentStatus.SUCCESS, "500"));
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PROCESSING);
+    }
+
+    @Test
+    void applyPayment_whenFailed_marksPaymentFailed() {
+        Order order = order(OrderStatus.NEW);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        orderService.applyPayment(payment(PaymentStatus.FAILED, "500.00"));
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAYMENT_FAILED);
+    }
+
+    @Test
+    void applyPayment_withWrongAmount_keepsOrderUnpaid() {
+        Order order = order(OrderStatus.NEW);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        orderService.applyPayment(payment(PaymentStatus.SUCCESS, "0.01"));
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.NEW);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"})
+    void applyPayment_whenOrderDoesNotWaitForPayment_isIgnored(OrderStatus status) {
+        Order order = order(status);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        orderService.applyPayment(payment(PaymentStatus.FAILED, "500.00"));
+
+        assertThat(order.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    void applyPayment_forUnknownOrder_isIgnored() {
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.empty());
+        PaymentEvent event = payment(PaymentStatus.SUCCESS, "500.00");
+
+        assertThatCode(() -> orderService.applyPayment(event)).doesNotThrowAnyException();
+    }
+
+    private static PaymentEvent payment(PaymentStatus status, String amount) {
+        return new PaymentEvent("payment-1", ORDER_ID, status, new BigDecimal(amount));
     }
 
     private Order order(OrderStatus status) {

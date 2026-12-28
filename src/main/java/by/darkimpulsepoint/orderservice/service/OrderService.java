@@ -10,6 +10,8 @@ import by.darkimpulsepoint.orderservice.dto.UserInfo;
 import by.darkimpulsepoint.orderservice.entity.Item;
 import by.darkimpulsepoint.orderservice.entity.Order;
 import by.darkimpulsepoint.orderservice.entity.OrderStatus;
+import by.darkimpulsepoint.orderservice.event.PaymentEvent;
+import by.darkimpulsepoint.orderservice.event.PaymentEvent.PaymentStatus;
 import by.darkimpulsepoint.orderservice.exception.InvalidRequestException;
 import by.darkimpulsepoint.orderservice.exception.OrderNotEditableException;
 import by.darkimpulsepoint.orderservice.exception.ResourceNotFoundException;
@@ -19,6 +21,7 @@ import by.darkimpulsepoint.orderservice.repository.OrderRepository;
 import by.darkimpulsepoint.orderservice.security.AccessChecker;
 import by.darkimpulsepoint.orderservice.specification.OrderSpecifications;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
@@ -35,6 +38,7 @@ import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderService {
@@ -107,6 +111,29 @@ public class OrderService {
         return new OrderResponse(orderMapper.toDto(saved), userClient.getUserById(saved.getUserId()).orElse(null));
     }
 
+    @Transactional
+    public void applyPayment(PaymentEvent event) {
+        Order order = orderRepository.findById(event.orderId()).orElse(null);
+        if (order == null) {
+            log.warn("Payment {} refers to unknown order {}", event.paymentId(), event.orderId());
+            return;
+        }
+        if (!order.getStatus().isAwaitingPayment()) {
+            log.info("Payment {} ignored: order {} is already {}",
+                    event.paymentId(), order.getId(), order.getStatus());
+            return;
+        }
+        if (event.status() == PaymentStatus.FAILED) {
+            order.setStatus(OrderStatus.PAYMENT_FAILED);
+            return;
+        }
+        if (order.getTotalPrice().compareTo(event.paymentAmount()) != 0) {
+            log.warn("Payment {} of {} does not match the price {} of order {}",
+                    event.paymentId(), event.paymentAmount(), order.getTotalPrice(), order.getId());
+            return;
+        }
+        order.setStatus(OrderStatus.PROCESSING);
+    }
 
     @Transactional
     public void delete(Long id) {
