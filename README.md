@@ -43,6 +43,10 @@ Requires user-service with the `GET /api/v1/users/by-email?email=` endpoint (use
   10 calls, at least 5 calls; stays open 10 s). While user-service is unavailable creating an order returns
   `503`, reading returns the order with `"user": null`. `404`/`403` answers do not count as failures.
 
+## Health probes
+
+`/actuator/health/liveness` and `/actuator/health/readiness` (Spring Boot Actuator) are public, no token is needed. Readiness also checks the database (`db`). Kubernetes uses them as liveness and readiness probes, the manifests are in the `k8s` repository.
+
 ## Run
 
 ```bash
